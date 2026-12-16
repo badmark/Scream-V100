@@ -1,22 +1,44 @@
 <div align="center">
 
-# 😱 Scream P100
+# 😱 Scream M & P (Fork of Scream-P100)
 
-**Big MoE models on two retired Tesla P100s. Loud fans, fast tokens.**
+**Big MoE models on retired NVIDIA M-series (Maxwell) and P-series (Pascal) GPUs. Loud fans, fast tokens.**
 
 [![Scream P100 on two Tesla P100 16 GB: Qwen4-35B-A3B on q4e, our own engine, at 155.7 tok/s writing, 300-312 on code edits and 1,889 reading a 36k prompt, one chat at a time or four at once at 220 tok/s; Inkling 2 Mini at 97 and 1,031 on its own engine; Qwen3.8-Flash-Next 125B and Edge0-145B at 55-74 and 691-1,012 on strata-split-2](docs/scream-p100-models-1208.jpg)](#-engines-and-models-at-a-glance)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![GPU: 2× Tesla P100](https://img.shields.io/badge/GPU-2%C3%97%20Tesla%20P100%2016%20GB-76b900?logo=nvidia&logoColor=white)
+![GPU: NVIDIA M & P Series](https://img.shields.io/badge/GPU-NVIDIA%20M%20%26%20P%20Series-76b900?logo=nvidia&logoColor=white)
 ![PCIe 3.0 x16 per card](https://img.shields.io/badge/PCIe-3.0%20x16%20per%20card-76b900)
-![CUDA 12 · sm_60](https://img.shields.io/badge/CUDA-12.x%20%C2%B7%20sm__60-76b900)
+![CUDA 12 · sm_50/52/60/61](https://img.shields.io/badge/CUDA-12.x%20%C2%B7%20sm__50%2F52%2F60%2F61-76b900)
 ![Context up to 768k](https://img.shields.io/badge/context-up%20to%20786%2C432%20tokens-orange)
 ![API: OpenAI-compatible](https://img.shields.io/badge/API-OpenAI--compatible-412991)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20the%20work-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/megla123)
 
-[🏁 **Engines at a glance**](#-engines-and-models-at-a-glance) · [🆕 **Qwen4-35B-A3B on q4e**](#-q4e-one-chat-or-several) · [🦑 **Inkling 2 engine**](#-inkling-2-mini-an-engine-of-its-own) · [Quick start](#-quick-start) · [Speed](#-speed) · [Models](#-models) · [2× M40 test build](#-test-build-two-tesla-m40-24-gb) · [Hy4 test build](#-test-build-tencent-hy4-flash) · [How it works](#-how-it-works) · [Full guide](docs/GUIDE.md)
+[🖥️ **Supported M & P GPUs**](#-supported-gpus-m--p-series) · [🏁 **Engines at a glance**](#-engines-and-models-at-a-glance) · [🆕 **Qwen4-35B-A3B on q4e**](#-q4e-one-chat-or-several) · [🦑 **Inkling 2 engine**](#-inkling-2-mini-an-engine-of-its-own) · [Quick start](#-quick-start) · [Speed](#-speed) · [Models](#-models) · [How it works](#-how-it-works) · [Full guide](docs/GUIDE.md)
 
 </div>
+
+## 🖥️ Supported GPUs (M & P Series)
+
+This fork extends [Scream-P100](https://github.com/Megla123/Scream-P100) across the full **NVIDIA Tesla M-series (Maxwell)** and **Tesla P-series (Pascal)** lineups (plus consumer/workstation Maxwell & Pascal cards sharing the same compute capabilities) for all three engines (`strata-split-2`, `q4e`, and `ink2`):
+
+| Series | Architecture | Compute Capability | Example GPUs | Engine Behavior |
+|---|---|---|---|---|
+| **M-series** | Maxwell 1.0 | `sm_50` | Tesla M10 | FP32-emulated `half2` shims, `vmad`/`xmad` `dp4a`, automatic FP32 prefill (`CUBLAS_COMPUTE_32F` / `k_gemm32`) |
+| **M-series** | Maxwell 2.0 | `sm_52` | Tesla M40 (12/24 GB), M60, M4, M6, Titan X, GTX 980 Ti | FP32-emulated `half2` shims, `vmad`/`xmad` `dp4a`, automatic FP32 prefill (`CUBLAS_COMPUTE_32F` / `k_gemm32`) |
+| **P-series** | Pascal (GP100) | `sm_60` | Tesla P100 (12/16 GB), Quadro GP100 | Native FP16x2 & `CUBLAS_COMPUTE_16F` prefill, `vmad`/`xmad` `dp4a` |
+| **P-series** | Pascal (GP102/104) | `sm_61` | Tesla P40 (24 GB), P4, P6, Titan Xp, GTX 10x0 | Native hardware `dp4a.s32.s32`, automatic FP32 prefill (`CUBLAS_COMPUTE_32F` / `k_gemm32`), automatic Q6_K→Q5_K down-expert sizing on ≤ 12 GB cards (`q4e`) |
+
+**Selecting target architecture(s):** All build scripts (`build.sh`, `engine-q4e/build.sh`, `engine-inkling2/build.sh`, and `setup.sh` for vision) auto-detect installed M/P GPUs via `nvidia-smi` by default (`ARCH=auto`, falling back to `52;60;61` if no GPU is present). You can also set `ARCH` explicitly:
+
+```bash
+ARCH=52 bash build.sh                 # Tesla M40 / M60 / M4 / M6 (Maxwell sm_52)
+ARCH=60 bash build.sh                 # Tesla P100 (Pascal sm_60)
+ARCH=61 bash build.sh                 # Tesla P40 / P4 / P6 / Titan Xp / GTX 10x0 (Pascal sm_61)
+ARCH=all bash build.sh                # fatbinary for all M and P series GPUs (sm_50;52;60;61)
+ARCH=m bash engine-q4e/build.sh       # all M-series (sm_50;52)
+ARCH=p bash engine-inkling2/build.sh  # all P-series (sm_60;61)
+```
 
 ## 🏁 Engines and models at a glance
 
@@ -83,7 +105,7 @@ The engines come from four places:
 
 The rest of this page is mostly about `strata-split-2`.
 
-- It runs on the **NVIDIA Tesla P100** (Pascal, sm_60), a card that Strata's engine was never built for.
+- It runs on **NVIDIA M-series (Maxwell: `sm_50`, `sm_52`) and P-series (Pascal: `sm_60`, `sm_61`)** GPUs, cards that Strata's upstream engine was never built for.
 - Both cards work on every layer at once.
 - The experts that do not fit in VRAM stream in from RAM over PCIe.
 - Two drafters let the cards check several tokens per step: the model's own MTP layer, and prompt lookup.
@@ -140,13 +162,13 @@ The rest of this page is mostly about `strata-split-2`.
 
 ## 🚀 Quick start
 
-You need Linux, two Tesla P100 16 GB and CUDA 12 ([requirements](#-requirements)). Each `/data/...` below is any folder.
+You need Linux, two NVIDIA M-series (Maxwell) or P-series (Pascal) GPUs, and CUDA 12 ([requirements](#-requirements)). Each `/data/...` below is any folder. Build scripts auto-detect your GPUs (`ARCH=auto`), or pass `ARCH=52`, `ARCH=60`, `ARCH=61`, or `ARCH=all`.
 
 🆕 **Qwen4-35B-A3B** on q4e needs 64 GB of RAM and about 40 GB free ([guide](docs/Q4E.md)):
 
 ```bash
-git clone https://github.com/Megla123/Scream-P100.git && cd Scream-P100
-bash engine-q4e/build.sh                         # q4e, our own engine for it, 6-10 minutes
+git clone https://github.com/badmark/Scream-V100.git && cd Scream-V100
+bash engine-q4e/build.sh                         # q4e, our own engine for it, 6-10 minutes (auto-detects M/P arch)
 bash setup.sh /data/qwen4-35b --model qwen4_35b  # Strata v0.2.9's server, the model (36 GB), tokenizer, two run configs
 bash run.sh /data/qwen4-35b                      # four chats at once; OpenAI-compatible API on http://127.0.0.1:8080/v1 after ~2 min
 bash run.sh /data/qwen4-35b --config /data/qwen4-35b/profile-one.json   # or one chat at a time, reads faster
@@ -472,14 +494,12 @@ The build-by-build story, with the gain of each step, is in [docs/HISTORY.md](do
 ## 📋 Requirements
 
 - **Linux x86-64.**
-- **Two Tesla P100 16 GB (PCIe)**, ideally each in a **Gen3 x16** slot. The engine is built for exactly two cards of
-  compute capability 6.0 and refuses other cards. P40 and GTX 10x0 (sm_61) are not supported. Two Tesla M40 24 GB: only
-  the [test build](#-test-build-two-tesla-m40-24-gb) on branch `m40-2x`.
-- **Above 4G Decoding** on in the BIOS, so each card gets its 16 GiB BAR1. The engine refuses a card without one.
+- **Two NVIDIA M-series (Maxwell: `sm_50`, `sm_52`) or P-series (Pascal: `sm_60`, `sm_61`) GPUs** — e.g., Tesla M40 (12/24 GB), M60, M4, M6, M10, P100 (12/16 GB), P40 (24 GB), P4, P6 (or equivalent Maxwell/Pascal workstation/GeForce cards) — ideally each in a **Gen3 x16** slot. Build for your cards (`ARCH=auto`, default) or build a multi-arch fatbinary (`ARCH=all` for `sm_50;52;60;61`).
+- **Above 4G Decoding** on in the BIOS, so each card gets its full BAR1.
 - **64 GB of RAM** for Qwen4-35B-A3B. For Flash-Next, **96 GB of RAM**, or 64 GB with the IQ3_S 64 GB mode or the exact UD-Q4_K_XL's 64 GB mode (model files on an SSD), or
   32 GB with UD-Q4_K_XL's 32 GB mode, the Coder's experts exact or the fast profile (lossy), model files on an SSD.
-- **CUDA 12.x** (CUDA 13 dropped sm_60) with a host compiler it accepts (CUDA 12.4: gcc 13 at most), CMake 3.22+,
-  git and Python 3.10+. The driver must support both CUDA 12 and Pascal (the 580 branch is NVIDIA's last for Pascal).
+- **CUDA 12.x** (CUDA 13 dropped Maxwell `sm_50`/`sm_52` and Pascal `sm_60`/`sm_61`) with a host compiler it accepts (CUDA 12.4: gcc 13 at most), CMake 3.22+,
+  git and Python 3.10+. The driver must support both CUDA 12 and Maxwell/Pascal (the 580 branch is NVIDIA's last for Maxwell and Pascal).
 - **Disk:** about 40 GB for Qwen4-35B-A3B, 95 GB for IQ3_S, 112 GB of files for UD-Q4_K_XL, and 87 GB for Edge0-145B (less
   when it shares the IQ3_S shard).
 - On Intel boards with VT-d, set **`iommu=pt`**: with translation on, our copies to the cards ran at 7.6-8 GB/s instead

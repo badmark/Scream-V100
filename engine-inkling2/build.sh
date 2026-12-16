@@ -12,16 +12,20 @@
 # libmtmd yet) gets only the missing part.
 set -euo pipefail
 cd "$(dirname "$0")"
-H=$(pwd); B=$H/build; mkdir -p "$B"
-HOST_CXX=${HOST_CXX:-g++}
-echo "== ink2_v1 (nvcc, host compiler $HOST_CXX)"
-(cd src && nvcc -O2 -std=c++17 -arch=sm_60 -ccbin "$HOST_CXX" -o "$B/ink2_v1" ink2_v1.cu gguf_min.cpp -lcublas)
-echo "== ink2_1c (one P100, nvcc, host compiler $HOST_CXX)"
-(cd src && nvcc -O2 -std=c++17 -arch=sm_60 -ccbin "$HOST_CXX" -DINK2_NC=1 -DINK2_RING=2048 -o "$B/ink2_1c" ink2_v1.cu gguf_min.cpp -lcublas)
-echo "== ink2_tpb (several conversations at once: slots and batches, nvcc, host compiler $HOST_CXX)"
-(cd src-tpb && nvcc -O2 -std=c++17 -arch=sm_60 -ccbin "$HOST_CXX" -I../src -o "$B/ink2_tpb" ink2_tpb.cu ../src/gguf_min.cpp -lcublas -lpthread)
-echo "== ink2_pp (several conversations at once: a pipeline over the two cards, nvcc, host compiler $HOST_CXX)"
-(cd src-pp && nvcc -O2 -std=c++17 -arch=sm_60 -ccbin "$HOST_CXX" -DINK2_RING=2048 -I../src -o "$B/ink2_pp" ink2_pp.cu ../src/gguf_min.cpp   -lcublas -lpthread)
+H=$(pwd); ROOT=$(cd "$H/.." && pwd); B=$H/build; mkdir -p "$B"
+say() { echo "ink2 build: $*"; }
+die() { echo "ink2 build: $*" >&2; exit 1; }
+. "$ROOT/scripts/toolchain.sh"
+resolve_mp_archs "${ARCH:-auto}"
+HOST_CXX=${HOST_CXX:-${HOSTCXX:-g++}}
+echo "== ink2_v1 (nvcc, host compiler $HOST_CXX, archs $ARCH_LIST)"
+(cd src && nvcc -O2 -std=c++17 "${NVCC_GENCODE[@]}" -Wno-deprecated-gpu-targets -ccbin "$HOST_CXX" -o "$B/ink2_v1" ink2_v1.cu gguf_min.cpp -lcublas)
+echo "== ink2_1c (one card, nvcc, host compiler $HOST_CXX, archs $ARCH_LIST)"
+(cd src && nvcc -O2 -std=c++17 "${NVCC_GENCODE[@]}" -Wno-deprecated-gpu-targets -ccbin "$HOST_CXX" -DINK2_NC=1 -DINK2_RING=2048 -o "$B/ink2_1c" ink2_v1.cu gguf_min.cpp -lcublas)
+echo "== ink2_tpb (several conversations at once: slots and batches, nvcc, host compiler $HOST_CXX, archs $ARCH_LIST)"
+(cd src-tpb && nvcc -O2 -std=c++17 "${NVCC_GENCODE[@]}" -Wno-deprecated-gpu-targets -ccbin "$HOST_CXX" -I../src -o "$B/ink2_tpb" ink2_tpb.cu ../src/gguf_min.cpp -lcublas -lpthread)
+echo "== ink2_pp (several conversations at once: a pipeline over the two cards, nvcc, host compiler $HOST_CXX, archs $ARCH_LIST)"
+(cd src-pp && nvcc -O2 -std=c++17 "${NVCC_GENCODE[@]}" -Wno-deprecated-gpu-targets -ccbin "$HOST_CXX" -DINK2_RING=2048 -I../src -o "$B/ink2_pp" ink2_pp.cu ../src/gguf_min.cpp   -lcublas -lpthread)
 LC=690b87d; LB=$B/llama.cpp
 if [ ! -f "$LB/CMakeLists.txt" ]; then
   echo "== llama.cpp $LC: sources"

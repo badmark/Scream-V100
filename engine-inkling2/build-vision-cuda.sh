@@ -10,7 +10,7 @@ HOST_CXX=${HOST_CXX:-g++}
 [ -f "$LB/CMakeLists.txt" ] || { echo "Run build.sh first to prepare the pinned llama.cpp source." >&2; exit 2; }
 cmake -S "$LB" -B "$OUT" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_COMPILER="$HOST_CXX" -DCMAKE_CUDA_HOST_COMPILER="$HOST_CXX" \
-  -DCMAKE_CUDA_ARCHITECTURES="${INK2_VISION_CUDA_ARCHITECTURES:-60;61}" \
+  -DCMAKE_CUDA_ARCHITECTURES="${INK2_VISION_CUDA_ARCHITECTURES:-50;52;60;61}" \
   -DGGML_NATIVE="${INK2_VISION_NATIVE_CPU:-OFF}" \
   -DGGML_CUDA=ON -DGGML_BACKEND_DL=OFF -DLLAMA_CURL=OFF
 cmake --build "$OUT" --target mtmd -j "${INK2_VISION_BUILD_JOBS:-1}"

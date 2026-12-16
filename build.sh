@@ -1,9 +1,13 @@
 #!/bin/bash
-# build.sh: builds build/split/strata-split-2, the all-cards split engine for two Tesla P100 (sm_60), with the flags of
-# the production binary. Linux only.
+# build.sh: builds build/split/strata-split-2, the all-cards split engine for two NVIDIA M-series (Maxwell: sm_50, sm_52)
+# or P-series (Pascal: sm_60, sm_61) GPUs, with the flags of the production binary. Linux only.
 #
-#   bash build.sh                                   # nvcc from PATH, host compiler g++-13 if present
-#   CUDA=/usr/local/cuda-12.4 JOBS=8 bash build.sh   # a toolkit root and the parallel jobs
+#   bash build.sh                                   # auto-detect installed M/P GPUs (else sm_52;60;61), host compiler g++-13 if present
+#   ARCH=52 bash build.sh                           # Tesla M40 / M60 / M4 / M6 (Maxwell sm_52)
+#   ARCH=60 bash build.sh                           # Tesla P100 (Pascal sm_60)
+#   ARCH=61 bash build.sh                           # Tesla P40 / P4 / P6 / Titan Xp / GTX 10x0 (Pascal sm_61)
+#   ARCH=all bash build.sh                          # fatbinary for all M and P series GPUs (sm_50;52;60;61)
+#   CUDA=/usr/local/cuda-12.4 JOBS=8 bash build.sh  # a toolkit root and the parallel jobs
 #   PF_JOB=64 bash build.sh                         # the default until 17 Nov 2026: prompt-path jobs of 64 rows
 #   MODEL=q35 bash build.sh                         # Qwen4-35B-A3B's engine (build-q35/split/strata-split-2)
 #   bash build.sh --32g                             # the low-RAM engine (32 GB and 64 GB modes), build-32g/split/strata-split-2
@@ -17,7 +21,9 @@
 #   PF_JOB    rows of one expert per prompt-path job, a compile-time constant: 96 (default: our production for all three
 #             models, UD-Q4_K_XL since 16 Nov 2026, Edge0-145B and IQ3_S since 17 Nov) or 64 (our production until then:
 #             the same bits, long prompts read slower). A binary built with either value runs every model.
-#   CUDA      toolkit root (its bin/nvcc is used); empty: nvcc from PATH. Must be CUDA 12.x: CUDA 13 dropped sm_60.
+#   ARCH      target CUDA architecture(s): auto (default: detect installed M/P GPUs via nvidia-smi, else 52;60;61),
+#             all (50;52;60;61), m (50;52), p (60;61), or explicit e.g. 52, 60, 61, 52;60;61.
+#   CUDA      toolkit root (its bin/nvcc is used); empty: nvcc from PATH. Must be CUDA 12.x: CUDA 13 dropped Maxwell & Pascal.
 #   HOSTCXX   host C++ compiler for nvcc and the link; default g++-13, else g++. CUDA 12.4 accepts gcc up to 13.
 #   JOBS      parallel compile jobs (default 8). Each nvcc job takes 1-2 GB of RAM; never build beside a loaded engine
 #             on a box whose RAM the engine fills (it pins most of it).
@@ -49,10 +55,11 @@ die() { echo "build.sh: $*" >&2; exit 1; }
 
 case $PF_JOB in 64|96) ;; *) die "PF_JOB=$PF_JOB: 64 or 96 (the P100 kernels' jobs fill at most two tiles of 48 rows)";; esac
 
-# --- toolchain
+# --- toolchain & target architectures
 . "$HERE/scripts/toolchain.sh"
 pick_toolchain
-say "nvcc $CUDA_VER ($NVCC), host compiler $("$HOSTCXX" -dumpfullversion 2>/dev/null || echo '?') ($HOSTCXX), $(cmake --version | head -1)"
+resolve_mp_archs "${ARCH:-auto}"
+say "nvcc $CUDA_VER ($NVCC), host compiler $("$HOSTCXX" -dumpfullversion 2>/dev/null || echo '?') ($HOSTCXX), $(cmake --version | head -1), archs $ARCH_LIST"
 
 # --- the pinned llama.cpp headers
 if ! git -C "$GG" rev-parse -q --verify HEAD >/dev/null 2>&1; then   # missing, or a fetch that was cut short
@@ -84,10 +91,10 @@ if [ "$V32" = 1 ]; then
   say "the low-RAM engine's sources in $ENGINE"
 fi
 
-# --- configure and build (the production build: Release, sm_60, 2 cards, prompt-path jobs of 96 rows)
+# --- configure and build (Release, M/P archs, 2 cards, prompt-path jobs of 96 rows)
 cmake -S "$HERE" -B "$B" -DCMAKE_BUILD_TYPE=Release -DSCREAM_ENGINE_DIR="$ENGINE" \
   -DCMAKE_CUDA_COMPILER="$NVCC" -DCMAKE_CUDA_HOST_COMPILER="$HOSTCXX" -DCMAKE_CXX_COMPILER="$HOSTCXX" \
-  -DCMAKE_CUDA_ARCHITECTURES=60 -DSTRATA_SPLIT_ARCH=60 -DSTRATA_SPLIT_CARDS=2 -DSTRATA_SPLIT_PF_JOB="$PF_JOB" -DSCREAM_MODEL="$MODEL" \
+  -DCMAKE_CUDA_ARCHITECTURES="$ARCH_LIST" -DSTRATA_SPLIT_ARCH="$ARCH_LIST" -DSTRATA_SPLIT_CARDS=2 -DSTRATA_SPLIT_PF_JOB="$PF_JOB" -DSCREAM_MODEL="$MODEL" \
   -DSTRATA_GGML_DIR="$GG" ${CUDA:+-DCUDAToolkit_ROOT="$CUDA"}
 say "building with $JOBS jobs, prompt-path jobs of $PF_JOB rows (a full build took about 20 minutes on 2 x Xeon Bronze 3106; kernels_p2.cu alone about 17)"
 nice -n 10 cmake --build "$B" --target strata-split-2 -j "$JOBS"

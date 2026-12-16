@@ -22,6 +22,36 @@ inline void require_card_arch(int dev, const std::string& name, int major, int m
                                  ": rebuild with make ARCH=" + std::to_string(cc) + " (the Makefile says if it builds for that one)");
 }
 
+// Multi-architecture variant (comma or semicolon separated compute capabilities, e.g. "50;52;60;61"):
+// accepts any card whose compute capability was compiled into the binary as a real cubin.
+inline void require_card_archs(int dev, const std::string& name, int major, int minor, const std::string& archs) {
+    const int cc = major * 10 + minor;
+    size_t pos = 0;
+    std::string listed;
+    while (pos < archs.size()) {
+        size_t end = archs.find_first_of(",; ", pos);
+        if (end == std::string::npos) end = archs.size();
+        const std::string tok = archs.substr(pos, end - pos);
+        pos = end + 1;
+        if (tok.empty()) continue;
+        const size_t skip = (tok.rfind("sm_", 0) == 0) ? 3 : 0;
+        int a = 0;
+        bool ok = skip < tok.size();
+        for (size_t i = skip; i < tok.size(); ++i) {
+            if (tok[i] < '0' || tok[i] > '9') { ok = false; break; }
+            a = a * 10 + (tok[i] - '0');
+        }
+        if (ok && a == cc) return;
+        if (ok) {
+            if (!listed.empty()) listed += ", ";
+            listed += "sm_" + std::to_string(a);
+        }
+    }
+    throw std::runtime_error("card " + std::to_string(dev) + " (" + name + ") is compute capability " + std::to_string(major) + "." +
+                             std::to_string(minor) + " and this build is for " + (listed.empty() ? archs : listed) +
+                             ": rebuild with ARCH=" + std::to_string(cc) + " bash build.sh");
+}
+
 // s as 1 to max_digits hex digits (after a 0x when prefix allows one) and nothing else, max_digits at most 16 (more would
 // wrap the value). sscanf's %x takes a sign and wraps what is too wide, so "-0x1" would read as all ones and
 // "100000001" as 1

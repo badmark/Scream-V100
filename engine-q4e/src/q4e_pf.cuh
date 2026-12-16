@@ -13,6 +13,28 @@
 #pragma once
 #include "q4e_win.cuh"
 
+// Maxwell (sm_50, sm_52: Tesla M10, M40, M60, M4, M6) lacks hardware FP16x2 arithmetic (__CUDA_ARCH__ < 530).
+// Emulate half2 arithmetic via FP32 so k_gemm compiles cleanly in multi-arch M+P builds (at runtime, titan_pf32()
+// automatically dispatches sm_50/52/61 to the pure-FP32 k_gemm32 path).
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 530
+__device__ __forceinline__ __half2 __hadd2(const __half2 a, const __half2 b) {
+    const float2 fa = __half22float2(a), fb = __half22float2(b);
+    return __floats2half2_rn(fa.x + fb.x, fa.y + fb.y);
+}
+__device__ __forceinline__ __half2 __hsub2(const __half2 a, const __half2 b) {
+    const float2 fa = __half22float2(a), fb = __half22float2(b);
+    return __floats2half2_rn(fa.x - fb.x, fa.y - fb.y);
+}
+__device__ __forceinline__ __half2 __hmul2(const __half2 a, const __half2 b) {
+    const float2 fa = __half22float2(a), fb = __half22float2(b);
+    return __floats2half2_rn(fa.x * fb.x, fa.y * fb.y);
+}
+__device__ __forceinline__ __half2 __hfma2(const __half2 a, const __half2 b, const __half2 c) {
+    const float2 fa = __half22float2(a), fb = __half22float2(b), fc = __half22float2(c);
+    return __floats2half2_rn(fmaf(fa.x, fb.x, fc.x), fmaf(fa.y, fb.y, fc.y));
+}
+#endif
+
 // x staged a quarter turn on in k_gemm (fewer register bank clashes, the same bits); -DQ4E_PF_ROT=0: as it was
 #ifndef Q4E_PF_ROT
 #define Q4E_PF_ROT 1

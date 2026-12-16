@@ -1017,8 +1017,20 @@ void Engine::prefill_alloc() {
             own([p] { delete p; });
         }
         ckb(cublasSetStream(p->blas, b.st), "stream");
-        ckb(cublasSetMathMode(p->blas, CUBLAS_TENSOR_OP_MATH), "math mode");
-        p->f16acc = env_flag("FNX_PF_F16ACC");
+        cudaDeviceProp prop{};
+        ckc(cudaGetDeviceProperties(&prop, current_card()), "device props");
+        const int cc = prop.major * 10 + prop.minor;
+        ckb(cublasSetMathMode(p->blas, cc >= 70 ? CUBLAS_TENSOR_OP_MATH : CUBLAS_DEFAULT_MATH), "math mode");
+        const bool want_f16acc = env_flag("FNX_PF_F16ACC");
+        // Fast native FP16 GEMM (CUBLAS_COMPUTE_16F) exists on P100 (sm_60) and Volta+ (sm_70+).
+        // Maxwell (sm_50/52: M10/M40/M60/M4/M6) does not support CUBLAS_COMPUTE_16F, and GP102/GP104 (sm_61: P40/P4/P6)
+        // runs FP16 at 1/64 rate; fall back to CUBLAS_COMPUTE_32F automatically on those cards.
+        if (want_f16acc && cc != 60 && cc < 70) {
+            p->f16acc = false;
+            if (c == 0) std::fprintf(stderr, "fnx: sm_%d (%s) has no fast f16 GEMM; using f32 accumulation for prefill\n", cc, prop.name);
+        } else {
+            p->f16acc = want_f16acc;
+        }
         const int ffs = w.ff1 - w.ff0, rs_qkvz = w.conv_ch() + w.nv() * HS;
         // the borrowed block (the recurrent snapshots): the phase region, then whole-chunk scratch; the rest on its own
         Arena big{(char*) b.snap_block, b.snap_block_bytes};

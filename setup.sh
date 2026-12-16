@@ -253,7 +253,7 @@ if grep -qs '^STRATA_SPLIT_PF_JOB:[A-Z]*=64$' "$HERE/build/CMakeCache.txt"; then
   say "note: this engine was built with prompt-path jobs of 64 rows; one built with the current 'bash build.sh' (96 rows) reads long prompts faster (README, \"Build\")"
 fi
 
-# the two P100: --gpu, else with more than two the pair that hangs from two CPUs (each card its own link to memory) with the
+# the two M/P-series GPUs: --gpu, else with more than two the pair that hangs from two CPUs (each card its own link to memory) with the
 # least VRAM in use; a user's 4-card machine wrote 45 tok/s on two cards behind one PCIe switch and 58 on one card per CPU
 pick_pair() {   # lines "index used numa" -> "i,j"
   awk 'BEGIN {n = 0}
@@ -268,24 +268,25 @@ pick_pair() {   # lines "index used numa" -> "i,j"
 GPU_LIST=0,1
 if [ -n "$GPU" ]; then
   GPU_LIST=$GPU
-  ok "two Tesla P100: cards $GPU_LIST (--gpu)"
+  ok "two M/P-series GPUs: cards $GPU_LIST (--gpu)"
 elif command -v nvidia-smi >/dev/null; then
-  p100=$( (nvidia-smi --query-gpu=index,name,pci.bus_id,memory.used --format=csv,noheader,nounits || true) | awk -F', ' '/P100/ {print $1, $3, $4}' |
+  mp_gpus=$( (nvidia-smi --query-gpu=index,name,pci.bus_id,memory.used,compute_cap --format=csv,noheader,nounits || true) |
+    awk -F', ' '$5 ~ /^[56]\.[012]$/ {print $1, $3, $4}' |
     while read -r i bus used; do
       bdf=$(echo "$bus" | tr 'A-F' 'a-f'); bdf=${bdf: -12}
       echo "$i $used $(cat "${SYSFS:-/sys}/bus/pci/devices/$bdf/numa_node" 2>/dev/null || echo -1)"
     done)
-  n=$(echo "$p100" | grep -c . || true)
+  n=$(echo "$mp_gpus" | grep -c . || true)
   if [ "$n" = 2 ]; then
-    GPU_LIST=$(echo "$p100" | awk '{print $1}' | paste -sd, -)
-    ok "two Tesla P100: cards $GPU_LIST"
+    GPU_LIST=$(echo "$mp_gpus" | awk '{print $1}' | paste -sd, -)
+    ok "two M/P-series GPUs: cards $GPU_LIST"
   elif [ "$n" -gt 2 ]; then
-    GPU_LIST=$(echo "$p100" | pick_pair)
-    ok "two Tesla P100: cards $GPU_LIST of $n ($(echo "$p100" | awk '{printf "%s%s: NUMA node %s, %s MiB in use", (NR > 1 ? "; " : ""), $1, $3, $2}'))"
+    GPU_LIST=$(echo "$mp_gpus" | pick_pair)
+    ok "two M/P-series GPUs: cards $GPU_LIST of $n ($(echo "$mp_gpus" | awk '{printf "%s%s: NUMA node %s, %s MiB in use", (NR > 1 ? "; " : ""), $1, $3, $2}'))"
     say "note: the engine runs on two cards; from two CPUs (or at least two PCIe switches) they copy faster; --gpu A,B picks them (docs/GUIDE.md, \"Other machines\")"
   else
-    found=$(echo "$p100" | awk '{print $1}' | paste -sd, -)
-    say "WARNING: nvidia-smi does not show two Tesla P100 (found: ${found:-none}); the profile names cards 0,1"
+    found=$(echo "$mp_gpus" | awk '{print $1}' | paste -sd, -)
+    say "WARNING: nvidia-smi does not show two Maxwell/Pascal (M/P-series) GPUs (found: ${found:-none}); the profile names cards 0,1"
   fi
 else
   say "WARNING: no nvidia-smi; the profile names cards 0,1"
@@ -505,10 +506,11 @@ elif [ "$CHECK" = 1 ]; then
 else
   . "$HERE/scripts/toolchain.sh"
   pick_toolchain
+  resolve_mp_archs "${ARCH:-auto}"
   HOSTCC=$(dirname "$HOSTCXX")/$(basename "$HOSTCXX" | sed 's/g++/gcc/')
   [ -x "$HOSTCC" ] || HOSTCC=$(command -v gcc || true)
   [ -n "$HOSTCC" ] || die "no C compiler for the picture encoder (install gcc-13)"
-  say "building the picture encoder (nvcc $CUDA_VER, $HOSTCXX)"
+  say "building the picture encoder (nvcc $CUDA_VER, $HOSTCXX, archs $ARCH_LIST)"
   # strata-vision's default (STRATA_PORTABLE=ON) has an AVX2 floor; on a CPU without AVX2 (Xeon E5 v1 / v2, #33) it is built for
   # this CPU instead, as Strata's setup.py does everywhere (STRATA_PORTABLE=OFF). Other CPUs keep the portable build as before
   native=()
@@ -517,7 +519,7 @@ else
     say "this CPU has no AVX2: the picture encoder is built for it (STRATA_PORTABLE=OFF)"
   fi
   cmake -S "$STRATA/tools/vision" -B "$STRATA/build-vision" -DCMAKE_BUILD_TYPE=Release -DLLAMA_DIR="$GG" \
-    -DSTRATA_VISION_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=60 -DCMAKE_CUDA_COMPILER="$NVCC" \
+    -DSTRATA_VISION_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES="$ARCH_LIST" -DCMAKE_CUDA_COMPILER="$NVCC" \
     -DCMAKE_CUDA_HOST_COMPILER="$HOSTCXX" -DCMAKE_C_COMPILER="$HOSTCC" -DCMAKE_CXX_COMPILER="$HOSTCXX" ${native[@]+"${native[@]}"}
   nice -n 10 cmake --build "$STRATA/build-vision" --target strata-vision -j "${JOBS:-6}"
   [ -x "$VISION" ] || die "the build gave no $VISION"

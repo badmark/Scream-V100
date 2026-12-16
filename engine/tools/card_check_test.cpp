@@ -159,6 +159,24 @@ int main() {
     arch("NVIDIA A100-PCIE-40GB", 8, 0, 86, "make ARCH=80");
     arch("NVIDIA GeForce RTX 4090", 8, 9, 89, "");             // a build for its arch: refused only by what else it lacks
     arch("NVIDIA GeForce RTX 3080", 8, 6, 86, "");             // 68 SMs
+    // Multi-architecture M and P series builds (require_card_archs)
+    auto archs = [](const char* name, int major, int minor, const std::string& build, const std::string& says) {
+        try {
+            fnx::require_card_archs(0, name, major, minor, build);
+            if (!says.empty()) fail(std::string(name) + " on " + build + " passed, want it refused");
+        } catch (const std::runtime_error& e) {
+            if (says.empty()) fail(std::string(name) + " on " + build + " refused: " + e.what());
+            else if (std::string(e.what()).find(says) == std::string::npos)
+                fail(std::string(name) + ": refused with '" + e.what() + "', want it to say '" + says + "'");
+        }
+    };
+    archs("Tesla M10", 5, 0, "50;52;60;61", "");
+    archs("Tesla M40 24GB", 5, 2, "50;52;60;61", "");
+    archs("Tesla M60", 5, 2, "52;60;61", "");
+    archs("Tesla P100-PCIE-16GB", 6, 0, "52;60;61", "");
+    archs("Tesla P40", 6, 1, "52;60;61", "");
+    archs("Tesla P4", 6, 1, "sm_61", "");
+    archs("NVIDIA GeForce RTX 3090", 8, 6, "52;60;61", "ARCH=86");
 
     bdf("0000:3B:00.0", "0000:3b:00.0");        // cudaDeviceGetPCIBusId
     bdf("00000000:3B:00.0", "0000:3b:00.0");    // nvidia-smi

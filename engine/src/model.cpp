@@ -157,7 +157,11 @@ void check_cards() {
         }
         (void) FNX_ARCH;
 #else
+#ifdef FNX_ARCHS
+        require_card_archs(dev, prop.name, prop.major, prop.minor, FNX_ARCHS);
+#else
         require_card_arch(dev, prop.name, prop.major, prop.minor, FNX_ARCH);
+#endif
 #endif
 #if FNX_HOSTRING
         (void) skip_bar1;   // no card writes into another: the identity-domain and BAR1 requirements do not apply

@@ -458,8 +458,18 @@ inline int titan_moe_shape() {   // Q4E_PF32_MOE: the f32 expert tile shape
     static const int v = [] { const char* e = std::getenv("Q4E_PF32_MOE"); return e ? std::max(0, std::min(3, std::atoi(e))) : 0; }();
     return v;
 }
-inline bool titan_pf32() {   // Q4E_PF32: the prompt-path product in f32 (on by default; 0: the f16 one)
-    static const bool v = [] { const char* e = std::getenv("Q4E_PF32"); return !(e && std::string(e) == "0"); }();
+inline bool titan_pf32() {   // Q4E_PF32: the prompt-path product in f32 (auto: on for M-series sm_50/52 and P40/P4/P6 sm_61; off on P100 sm_60)
+    static const bool v = [] {
+        const char* e = std::getenv("Q4E_PF32");
+        if (e) return std::string(e) != "0";
+        int dev = 0;
+        cudaDeviceProp prop{};
+        if (cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&prop, dev) == cudaSuccess) {
+            const int cc = prop.major * 10 + prop.minor;
+            return cc != 60 && cc < 70;
+        }
+        return true;
+    }();
     return v;
 }
 inline int titan_snap_t() {
@@ -1107,8 +1117,11 @@ void load_layer(Card& k, const GgufMin& g, Layer& L, int il, const std::vector<i
                 : L.gu_type == T_IQ3_S ? (size_t) (N / 256) * IQ3S_SB : ge.row_bytes();
         L.gu_eb = L.gu_rb * FFH;
 #ifdef Q4E_TITAN
-        // Q6_K down experts (ggml-org: 20 layers) as Q5_K: memory (Q4E_KEEP_Q6K=1: keep Q6_K)
-        const bool titan_q5 = de.type == G_Q6_K && !std::getenv("Q4E_KEEP_Q6K");
+        // Q6_K down experts (ggml-org: 20 layers) as Q5_K on <= 12 GB cards (M40 12GB, Titan Xp, P4, M60);
+        // 16 GB+ cards (P100, P40, P6, M40 24GB) keep exact Q6_K unless Q4E_FORCE_Q5K=1 (Q4E_KEEP_Q6K=1 always keeps Q6_K)
+        size_t vram_free = 0, vram_tot = 0;
+        const bool small_vram = (cudaMemGetInfo(&vram_free, &vram_tot) == cudaSuccess) && vram_tot < (14ull << 30);
+        const bool titan_q5 = de.type == G_Q6_K && !std::getenv("Q4E_KEEP_Q6K") && (small_vram || std::getenv("Q4E_FORCE_Q5K"));
         L.d_type = titan_q5 ? (int) T_Q5_K : (int) de.type;
 #else
         L.d_type = (int) de.type;

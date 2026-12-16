@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# engine-q4e/build.sh: q4e, our own engine for Qwen4-35B-A3B on two Tesla P100s. One CUDA file (src/q4e.cu with its headers)
-# and two plain C++ files; no CMake, no third-party code.
+# engine-q4e/build.sh: q4e, our own engine for Qwen4-35B-A3B on two NVIDIA M-series (sm_50, sm_52) or P-series
+# (sm_60, sm_61) GPUs. One CUDA file (src/q4e.cu with its headers) and two plain C++ files; no CMake, no third-party code.
 #
-#   bash engine-q4e/build.sh                          # nvcc from PATH, host compiler g++-13 if present
+#   bash engine-q4e/build.sh                          # auto-detect installed M/P GPUs (else sm_52;60;61)
+#   ARCH=52 bash engine-q4e/build.sh                  # Tesla M40 / M60 / M4 / M6 (Maxwell sm_52)
+#   ARCH=60 bash engine-q4e/build.sh                  # Tesla P100 (Pascal sm_60)
+#   ARCH=61 bash engine-q4e/build.sh                  # Tesla P40 / P4 / P6 / Titan Xp / GTX 10x0 (Pascal sm_61)
+#   ARCH=all bash engine-q4e/build.sh                 # fatbinary for all M and P series GPUs (sm_50;52;60;61)
 #   CUDA=/usr/local/cuda-12.4 bash engine-q4e/build.sh
 #   BENCH=1 bash engine-q4e/build.sh                  # also the chunked-read bench (build/pf_bench)
 #
@@ -16,13 +20,14 @@ say() { echo "q4e build: $*"; }
 die() { echo "q4e build: $*" >&2; exit 1; }
 . "$ROOT/scripts/toolchain.sh"
 pick_toolchain
-say "nvcc $CUDA_VER ($NVCC), host compiler $("$HOSTCXX" -dumpfullversion 2>/dev/null || echo '?') ($HOSTCXX)"
+resolve_mp_archs "${ARCH:-auto}"
+say "nvcc $CUDA_VER ($NVCC), host compiler $("$HOSTCXX" -dumpfullversion 2>/dev/null || echo '?') ($HOSTCXX), archs $ARCH_LIST"
 
 B=$HERE/build
 mkdir -p "$B"
-# ARCH=sm_61: Titan Xp and other GP102 cards (Q4E_TITAN: docs/Q4E.md, "Titan Xp"); Q4E_NVFLAGS: more nvcc flags
-TITAN=(); [ "${ARCH:-sm_60}" = sm_61 ] && TITAN=(-DQ4E_TITAN)
-NV=("$NVCC" -O3 -std=c++17 -arch=${ARCH:-sm_60} -ccbin "$HOSTCXX" -diag-suppress 177 "${TITAN[@]}" ${Q4E_NVFLAGS:-})
+# Q4E_TITAN enables runtime-selected FP32 prompt GEMM on M-series (sm_50/52) & P40/P4/P6/Titan Xp (sm_61),
+# native FP16 prompt GEMM on P100 (sm_60), and automatic Q6_K->Q5_K down-expert sizing on <= 12 GB cards.
+NV=("$NVCC" -O3 -std=c++17 "${NVCC_GENCODE[@]}" -ccbin "$HOSTCXX" -diag-suppress 177 -Wno-deprecated-gpu-targets -DQ4E_TITAN ${Q4E_NVFLAGS:-})
 # the host files beside the long CUDA compile
 "${NV[@]}" -c -o "$B/gguf_min.o" "$HERE/src/gguf_min.cpp" &
 P1=$!
